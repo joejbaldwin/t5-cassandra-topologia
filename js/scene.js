@@ -378,6 +378,9 @@ T5.Scene = function (svg, opts) {
       coordEls.lbl.setAttribute('x', N.cx); coordEls.lbl.setAttribute('y', by);
       coordEls.cnt.setAttribute('x', N.cx); coordEls.cnt.setAttribute('y', by + 18);
       coordEls.cnt.textContent = countText;
+      /* once nodes are cards (inside a rack) the label would sit on the next card's title */
+      var lo = (1 - T5.clamp((N.m - 0.15) / 0.3)).toFixed(3);
+      coordEls.lbl.setAttribute('opacity', lo); coordEls.cnt.setAttribute('opacity', lo);
     }
   }
   function anim(ms, step) {
@@ -401,7 +404,8 @@ T5.Scene = function (svg, opts) {
       nodes.forEach(function (N) {
         N.nfx.textContent = '';
         ['coord', 'asked', 'fxdim', 'reading'].forEach(function (c) { N.g.classList.remove(c); });
-        [N.in.mem, N.in.sst1, N.in.sst2, N.in.log].forEach(function (r) { r.classList.remove('miss', 'found', 'skip'); });
+        [N.in.mem, N.in.sst1, N.in.sst2, N.in.log].forEach(function (r) { r.classList.remove('miss', 'found', 'skip', 'wrote'); });
+        N.in.g.classList.remove('flash');
       });
       if (world) world.classList.remove('touring');
       render();
@@ -423,9 +427,10 @@ T5.Scene = function (svg, opts) {
     portals: function (list) {
       var BW = 384, BH = 196, G = 40, y0 = frameH + 130;
       var x = frameW - list.length * BW - (list.length - 1) * G;
+      var gP = fxState.portals = el('g', { class: 'portals' }, gF);
       list.forEach(function (p, i) {
         var bx = x + i * (BW + G), cx = bx + BW / 2, rdc = T5.dc(p.dc);
-        var g = el('g', { class: 'portal' }, gF);
+        var g = el('g', { class: 'portal' }, gP);
         el('line', { class: 'wan', x1: cx, y1: frameH, x2: cx, y2: y0 }, g);
         el('rect', { class: 'portal-frame', x: bx, y: y0, width: BW, height: BH, rx: 20 }, g);
         el('text', { class: 'portal-eb', x: bx + 22, y: y0 + 34 }, g, 'OTRO DATACENTER');
@@ -449,11 +454,13 @@ T5.Scene = function (svg, opts) {
       });
       if (list.length) {
         var lx = x + BW / 2 - 20, ly = frameH + 60;
-        el('text', { class: 'wan-lbl', x: lx, y: ly, 'text-anchor': 'end' }, gF, 'sale de ' + dc.id);
-        el('text', { class: 'wan-lbl2', x: lx, y: ly + 24, 'text-anchor': 'end' }, gF, 'enlace entre datacenters');
+        el('text', { class: 'wan-lbl', x: lx, y: ly, 'text-anchor': 'end' }, gP, 'sale de ' + dc.id);
+        el('text', { class: 'wan-lbl2', x: lx, y: ly + 24, 'text-anchor': 'end' }, gP, 'enlace entre datacenters');
         wideBox = [-40, 0, frameW + 80, y0 + BH + 10];
       }
     },
+    /* hide the remote DCs while the camera is inside a rack (they would peek in at the bottom) */
+    showPortals: function (on) { if (fxState.portals) fxState.portals.classList.toggle('off', !on); },
     portalHit: function (dcId, on) { var P = portals[dcId]; if (P) P.g.classList.toggle('hot', on); },
     /* to / from another datacenter: two legs, through the door in this frame's bottom edge */
     toRemote: function (from, dcId, ms) {
@@ -495,7 +502,8 @@ T5.Scene = function (svg, opts) {
       var N = byNode[id]; if (!N) return;
       N.nfx.textContent = ''; delete fxState[id];
       N.g.classList.remove('reading');
-      [N.in.mem, N.in.sst1, N.in.sst2, N.in.log].forEach(function (r) { r.classList.remove('miss', 'found', 'skip'); });
+      [N.in.mem, N.in.sst1, N.in.sst2, N.in.log].forEach(function (r) { r.classList.remove('miss', 'found', 'skip', 'wrote'); });
+      N.in.g.classList.remove('flash');
     },
     /* dim every node but these (e.g. the one being read) */
     focusOnly: function (ids) { nodes.forEach(function (N) { N.g.classList.toggle('fxdim', !!ids && ids.indexOf(N.id) < 0); }); },
@@ -547,6 +555,65 @@ T5.Scene = function (svg, opts) {
         return anim(500, function () {});
       }
       if (step === 'out') return probeTo([[156, 140], [-46, 140]], 650).then(function (ok) { if (S.p) { S.p.remove(); S.p = null; } return ok; });
+      return Promise.resolve(true);
+    },
+
+    /* ---- the write inside one node card (T5.4.10): commit log (disk, sequential) → memtable (RAM)
+           → ACK. No SSTable is touched; a flush writes a NEW SSTable later. data.row = chip text ---- */
+    write: function (id, step, data) {
+      var N = byNode[id], G = N.nfx, S = fxState[id] || (fxState[id] = {});
+      function probeTo(pts, ms) {
+        if (!S.p) S.p = el('circle', { class: 'probe', r: 6, cx: pts[0][0], cy: pts[0][1] }, G);
+        var seg = pts.slice(1), from = [+S.p.getAttribute('cx'), +S.p.getAttribute('cy')];
+        return seg.reduce(function (pr, q) {
+          return pr.then(function (ok) {
+            if (!ok) return false;
+            var f = from.slice(); from = q;
+            return anim(ms / seg.length, function (t) { S.p.setAttribute('cx', T5.lerp(f[0], q[0], t)); S.p.setAttribute('cy', T5.lerp(f[1], q[1], t)); });
+          });
+        }, Promise.resolve(true));
+      }
+      function txt(x, y, s, cls, anchor) { return el('text', { x: x, y: y, class: cls, 'text-anchor': anchor || 'start' }, G, s); }
+      function chip(x, y, s) {
+        var g = el('g', { class: 'wr-chip' }, G);
+        el('rect', { x: x, y: y, width: 52, height: 16, rx: 5 }, g);
+        el('text', { x: x + 26, y: y + 11.5, 'text-anchor': 'middle' }, g, s);
+      }
+      N.g.classList.add('reading');
+      if (step === 'in') return probeTo([[-46, 143], [10, 143]], 600);
+      if (step === 'log') {
+        N.in.log.classList.add('wrote');
+        chip(68, 100, '+ ' + data.row);
+        txt(67, 188, '1 · commit log: añade al final', 'rd-h', 'middle');
+        txt(67, 201, 'secuencial · para recuperar tras una caída', 'rd-sub', 'middle');
+        return anim(600, function () {});
+      }
+      if (step === 'mem') {
+        return probeTo([[10, 143], [10, 90], [140, 43], [156, 43]], 800).then(function (ok) {
+          if (!ok) return false;
+          N.in.mem.classList.add('wrote');
+          chip(187, 3, '+ ' + data.row);
+          el('path', { class: 'rd-lead', d: 'M266,40 H300' }, G);
+          txt(306, 37, '2 · memtable (RAM)', 'rd-h');
+          txt(306, 50, 'la fila nueva queda en memoria', 'rd-sub');
+          return anim(500, function () {});
+        });
+      }
+      if (step === 'ack') {
+        var g = el('g', { class: 'rd-res' }, G);
+        el('rect', { x: 300, y: 128, width: 158, height: 34, rx: 9 }, g);
+        el('text', { x: 312, y: 143 }, g, '✓ ACK al coordinador');
+        el('text', { x: 312, y: 156, class: 's' }, g, 'sin tocar ninguna SSTable');
+        el('path', { class: 'rd-lead', d: 'M271,145 H300' }, G);
+        return probeTo([[156, 43], [-46, 43]], 650).then(function (ok) { if (S.p) { S.p.remove(); S.p = null; } return ok; });
+      }
+      if (step === 'flush') {
+        N.in.g.classList.remove('flash'); void N.in.g.getBBox(); N.in.g.classList.add('flash');
+        el('path', { class: 'rd-lead', d: 'M262,92 H300' }, G);
+        txt(306, 88, 'más tarde: flush', 'rd-h');
+        txt(306, 101, 'memtable llena → SSTable nueva', 'rd-sub');
+        return anim(900, function () {});
+      }
       return Promise.resolve(true);
     }
   };

@@ -58,6 +58,20 @@ The panel stays short:
 Each step's explanation (formulas, counts, notes, the CQL) sits behind its caret ⌄. An open
 caret follows the current step as the tour moves on.
 
+### Seguir una escritura (top bar, next to "lectura")
+Same layout as the read tour, but it follows a write of `'u42'`:
+1. The client sends the write, and a node coordinates it, as in the read tour.
+2. The write goes to **all** the replicas: the 9, in every DC, whatever the CL (T5.5.3). The CL
+   only sets how many **ACKs** the coordinator waits for before answering the client. With
+   ONE or LOCAL_QUORUM the other DCs still receive the write.
+3. Zoom into one replica (T5.4.10):
+   - the write is appended to the **commit log** (disk, sequential);
+   - then it goes into the **memtable** (RAM);
+   - then the replica sends its **ACK**, without touching any SSTable;
+   - the flush arrow flashes: **later**, a flush writes the memtable as a *new* immutable SSTable.
+4. ACKs come back. When the CL's count is reached, the coordinator answers the client, while the
+   remaining ACKs keep arriving (e.g. QUORUM: confirms at 5, the counter goes on to 9/9).
+
 **Placement is illustrative.** A hash of the key picks one node per rack. The token ring will
 replace this in its own layer.
 
@@ -79,7 +93,7 @@ Routes: `#/`, `#/dc1`, `#/dc1/rack2`. Esc goes up one level.
 - `js/scene.js`: the SVG for one DC. Each node is a single `<rect>` that morphs from a circle into
   a card.
 - `js/tween.js`: animations, plus the "smooth zoom" (van Wijk) camera path.
-- `js/read.js`: the "Seguir una lectura" walkthrough (steps, camera moves, panel card). It drives
+- `js/read.js`: the "Seguir una lectura / escritura" walkthroughs (steps, camera moves, panel card). It drives
   the app through a small API passed in by `app.js`.
 - `js/app.js`: a continuous depth value (0 Tierra · 1 DC · 2 rack) drives every transition; also
   the router, the wheel, the history buttons, the hover inspector, the Réplicas mode and the
@@ -95,4 +109,4 @@ Routes: `#/`, `#/dc1`, `#/dc1/rack2`. Esc goes up one level.
 - Gossip between nodes.
 - The token ring: how the coordinator knows which nodes are the replicas (this will replace the
   illustrative placement).
-- Read repair (T5.5).
+- Read repair and hinted handoff (T5.5.9), e.g. with a replica down.

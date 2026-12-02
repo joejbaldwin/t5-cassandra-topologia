@@ -327,7 +327,7 @@
     var b = e.target.closest('[data-act]');
     if (b) {
       var act = b.getAttribute('data-act');
-      if (act.indexOf('cl:') === 0) startRead(act.slice(3));
+      if (act.indexOf('cl:') === 0) startTour(tour.mode(), act.slice(3));
       else if (act === 'next') tour.next();
       else if (act.indexOf('step:') === 0) {
         tour.toggle(Number(act.slice(5)));
@@ -419,18 +419,19 @@
   }
   $('#repBtn').addEventListener('click', function () { if (!busy()) setRep(!repOn); });
 
-  /* ---------- top-bar pop-overs: keyspace RF editor, read menu ---------- */
-  var openPop = null;
+  /* ---------- top-bar pop-overs: keyspace RF editor, CL menu for a read or a write ---------- */
+  var openPop = null, popMode = 'read';
   function closePops() {
     ['ksPop', 'readPop'].forEach(function (id) { $('#' + id).hidden = true; });
-    $('#ksBtn').setAttribute('aria-expanded', 'false'); $('#readBtn').setAttribute('aria-expanded', 'false');
+    ['#ksBtn', '#readBtn', '#writeBtn'].forEach(function (b) { $(b).setAttribute('aria-expanded', 'false'); });
     openPop = null;
   }
-  function openP(id, btn, fill) {
-    var was = openPop === id;
+  /* key: what is open ('ksPop', 'readPop:read', 'readPop:write'); a second click on the same button closes it */
+  function openP(key, btn, fill) {
+    var was = openPop === key;
     closePops();
     if (was) return;
-    fill(); $('#' + id).hidden = false; btn.setAttribute('aria-expanded', 'true'); openPop = id;
+    fill(); $('#' + key.split(':')[0]).hidden = false; btn.setAttribute('aria-expanded', 'true'); openPop = key;
   }
   function fillKS() {
     var tot = T5.totalRF();
@@ -445,15 +446,18 @@
       '<p class="pop-f"><b>' + tot + '</b> copias de cada partición · máx. ' + T5.MAXRF + ' por DC (una por rack)</p>';
   }
   function fillRead() {
-    var N = T5.totalRF();
-    var txt = { ONE: '1 réplica, la más cercana', LOCAL_QUORUM: 'mayoría de las réplicas del DC local',
-                QUORUM: 'mayoría de las ' + N + ': ⌊' + N + '/2⌋+1 = ' + (Math.floor(N / 2) + 1), ALL: 'las ' + N + ' réplicas' };
-    $('#readPop').innerHTML = '<p class="pop-h">Nivel de consistencia de la lectura</p>' + T5.CLS.map(function (k) {
+    var N = T5.totalRF(), Q = Math.floor(N / 2) + 1, W = popMode === 'write';
+    var txt = W ? { ONE: 'confirma con 1 ACK (se envía a las ' + N + ')', LOCAL_QUORUM: 'mayoría de ACK del DC local',
+                    QUORUM: 'mayoría de las ' + N + ': ⌊' + N + '/2⌋+1 = ' + Q + ' ACK', ALL: 'los ' + N + ' ACK' }
+                : { ONE: '1 réplica, la más cercana', LOCAL_QUORUM: 'mayoría de las réplicas del DC local',
+                    QUORUM: 'mayoría de las ' + N + ': ⌊' + N + '/2⌋+1 = ' + Q, ALL: 'las ' + N + ' réplicas' };
+    $('#readPop').innerHTML = '<p class="pop-h">Nivel de consistencia de la ' + (W ? 'escritura' : 'lectura') + '</p>' + T5.CLS.map(function (k) {
       return '<button type="button" role="menuitem" data-cl="' + k + '"><b>' + k + '</b><span>' + txt[k] + '</span></button>';
     }).join('');
   }
   $('#ksBtn').addEventListener('click', function (e) { e.stopPropagation(); if (!touring() || !tour.playing()) openP('ksPop', this, fillKS); });
-  $('#readBtn').addEventListener('click', function (e) { e.stopPropagation(); openP('readPop', this, fillRead); });
+  $('#readBtn').addEventListener('click', function (e) { e.stopPropagation(); popMode = 'read'; openP('readPop:read', this, fillRead); });
+  $('#writeBtn').addEventListener('click', function (e) { e.stopPropagation(); popMode = 'write'; openP('readPop:write', this, fillRead); });
   $('#ksPop').addEventListener('click', function (e) {
     e.stopPropagation();
     var b = e.target.closest('[data-ks]'); if (!b) return;
@@ -466,7 +470,7 @@
   $('#readPop').addEventListener('click', function (e) {
     e.stopPropagation();
     var b = e.target.closest('[data-cl]'); if (!b) return;
-    closePops(); startRead(b.getAttribute('data-cl'));
+    closePops(); startTour(popMode, b.getAttribute('data-cl'));
   });
   document.addEventListener('click', function (e) { if (openPop && !e.target.closest('.pop')) closePops(); });
 
@@ -515,7 +519,8 @@
       if (cur) cur.scrollIntoView({ block: 'nearest' });
     }
   }
-  function startRead(cl) {
+  /* mode: 'read' | 'write' */
+  function startTour(mode, cl) {
     closePops();
     if (touring()) tour.stop();
     cancel(); navId++; clearTimeout(snapTimer); wheelBase = null;
@@ -524,7 +529,7 @@
     body.classList.add('touring', 'tplay');
     if (tourCollapsed === null) tourCollapsed = info.classList.contains('collapsed');
     info.classList.remove('collapsed'); layout();
-    tour.start(cl);
+    tour.start(cl, mode);
   }
   /* end the walkthrough; settleHere = record the level we are on (false when the history is moving us) */
   function endTour(settleHere) {

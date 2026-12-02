@@ -259,11 +259,18 @@ body.cluster[data-level="earth"] .cluster-tag { opacity: 1; }
 .tb-btn.pri { background: var(--ink); border-color: var(--ink); color: #111318; font-weight: 600; }
 .tb-btn.pri svg { fill: currentColor; stroke: none; }
 .tb-btn.pri:hover { background: #fff; }
-/* "Seguir una lectura" invites a click until a walkthrough is running */
-body:not(.touring) .tb-btn.pri:not([aria-expanded="true"]) { animation: tbpulse 2.4s ease-out infinite; }
+/* "Seguir una lectura | escritura": a joined pair that invites a click until a walkthrough is running */
+.tb-cap { align-self: center; margin-right: 9px; font: 500 13.5px system-ui, sans-serif; color: var(--ink2); white-space: nowrap; }
+.tb-pair .tb-btn.pri { position: relative; }
+#readBtn { border-radius: 999px 0 0 999px; padding-right: 14px; }
+#writeBtn { margin-left: 1px; border-radius: 0 999px 999px 0; padding-left: 14px; }
+#writeBtn svg.pen { fill: none; stroke: currentColor; stroke-width: 1.7; }
+.tb-pair .tb-btn.pri[aria-expanded="true"] { background: #fff; box-shadow: inset 0 -3px 0 #111318; }
+body:not(.touring) .tb-pair .tb-btn.pri:not([aria-expanded="true"]) { animation: tbpulse 2.4s ease-out infinite; }
 @keyframes tbpulse { 0% { box-shadow: 0 0 0 0 rgba(233, 234, 238, .55); } 65%, 100% { box-shadow: 0 0 0 11px rgba(233, 234, 238, 0); } }
 body.touring .tb-btn.pri { background: var(--panel); color: var(--ink); border-color: var(--ink2); }
 body.touring .tb-btn.pri svg { fill: currentColor; }
+body.touring #writeBtn svg.pen { fill: none; }
 .pop { position: absolute; top: 44px; right: 0; z-index: 30; width: 300px; padding: 12px; background: var(--panel); border: 1px solid var(--line2);
   border-radius: 14px; box-shadow: 0 14px 44px rgba(0, 0, 0, .45); animation: swap .16s both; }
 .pop[hidden] { display: none; }
@@ -340,6 +347,8 @@ body.tplay #globe { pointer-events: none; } /* no dragging the globe out from un
 .node.fxdim .node-shape, .node.fxdim .int, .node.fxdim .node-title, .node.fxdim .rep-badge { opacity: .22; }
 /* another datacenter: its own frame below this one, joined by the inter-DC link */
 .portal { animation: swap .45s both; }
+.portals { transition: opacity .3s; }
+.portals.off { opacity: 0; }
 .portal-frame { fill: var(--panel); stroke: var(--ink3); stroke-width: 2; stroke-dasharray: 10 6; transition: stroke .25s, filter .25s; }
 .portal.hot .portal-frame { stroke: var(--ink); stroke-dasharray: none; filter: drop-shadow(0 0 16px rgba(233, 234, 238, .28)); }
 .portal-eb { fill: var(--ink); font: 700 15px system-ui, sans-serif; letter-spacing: .14em; }
@@ -374,6 +383,17 @@ body.tplay #globe { pointer-events: none; } /* no dragging the globe out from un
 .rd-res rect { fill: var(--okl); stroke: var(--ok); stroke-width: 1.2; }
 .rd-res text { fill: var(--ink); font: 600 9.5px system-ui, sans-serif; }
 .rd-res .v { font: 700 10px var(--mono); }
+.rd-res .s { font: 500 8.5px system-ui, sans-serif; fill: var(--ink2); }
+/* the write inside a node: commit log, then memtable, glow in their own colours; the flush flashes */
+.c-log.wrote { stroke-width: 2.6; filter: drop-shadow(0 0 7px rgba(45, 212, 191, .75)); }
+.c-mem.wrote { stroke-width: 2.6; filter: drop-shadow(0 0 7px rgba(251, 191, 36, .75)); }
+.wr-chip rect { fill: var(--ink); }
+.wr-chip text { fill: #111318; font: 700 9.5px var(--mono); }
+.wr-chip { animation: swap .3s both; }
+.int.flash .flush { stroke-width: 4; animation: flushflash .45s ease-in-out 4 alternate; }
+.int.flash .flush-flow { opacity: 1; stroke-width: 3; }
+.int.flash .flush-t { fill: var(--ink); }
+@keyframes flushflash { from { opacity: 1; } to { opacity: .25; } }
 
 /* ==== panel: walkthrough + replica cards ==== */
 .tour .seg { grid-template-columns: .8fr 1.75fr 1.2fr .8fr; gap: 4px; margin: 10px 0 12px; }
@@ -440,7 +460,7 @@ li.fin > .ts-h .ts-n { background: var(--okl); border-color: var(--ok); color: v
 @media (max-width: 1320px) { .cr-city { display: none; } }
 @media (max-width: 1220px) { .hint { display: none; } }
 @media (max-width: 760px) {
-  .tools .tb-l:not(.tb-caret .tb-l) { display: none; } .tb-btn { height: 34px; padding: 0 11px; } .top, .top-l { gap: 10px; }
+  .tools .tb-l:not(.tb-caret .tb-l), .tb-cap { display: none; } .tb-btn { height: 34px; padding: 0 11px; } .top, .top-l { gap: 10px; }
 
   /* pop-overs leave their button and span the screen, so they never run off the left edge */
   .pop, #readPop { position: fixed; top: 58px; left: 10px; right: 10px; width: auto; }
@@ -466,4 +486,5 @@ body.narrow.touring .info:not(.collapsed) { height: 40%; max-height: 40%; }
   .dcm-ring, .flush-flow, .coord-ring, .dcm.ping .dcm-ico, .tour-ctl button.pulse, .pop, .tb-btn.pri, .wan, .portal, .ts-d { animation: none !important; }
   .info-body.in { animation: none; }
   .c-mem.miss { animation: none; }
+  .int.flash .flush, .wr-chip { animation: none; }
 }

@@ -8,16 +8,22 @@
          (T5.4: SSTables are immutable, a row can be in several, the read reconciles them).
      Back: replies reach the coordinator, which answers the client.
    Which nodes are replicas comes from T5.replicas() (illustrative until the token-ring layer).
+   "Seguir una escritura" (playWrite) follows a write instead: it goes to ALL the replicas, in every
+   DC; the CL only sets how many ACKs the coordinator waits for (T5.5.3). Inside a replica: commit
+   log (disk, append) → memtable (RAM) → ACK; the flush to a new SSTable happens later (T5.4.10).
    The panel is a chain of steps; each step's explanation sits behind its caret (st.det[i]).
    A = the app's API (camera, panel, globe, scene). */
 window.T5 = window.T5 || {};
 
 T5.ReadTour = function (A) {
   var KEY = 'u42';
-  var STEPS = ['El cliente envía la consulta', 'Llega a su datacenter', 'Un nodo coordina',
-               'Pide las respuestas necesarias', 'Lectura dentro de una réplica',
-               'Respuestas y reconciliación', 'Vuelta al cliente'];
-  var FIN = STEPS.length; /* index of the closing "Lectura completada" row */
+  var STEPS_R = ['El cliente envía la consulta', 'Llega a su datacenter', 'Un nodo coordina',
+                 'Pide las respuestas necesarias', 'Lectura dentro de una réplica',
+                 'Respuestas y reconciliación', 'Vuelta al cliente'];
+  var STEPS_W = ['El cliente envía la escritura', 'Llega a su datacenter', 'Un nodo coordina',
+                 'La envía a todas las réplicas', 'Escritura dentro de una réplica',
+                 'Confirmaciones (ACK)', 'Vuelta al cliente'];
+  var FIN = STEPS_R.length; /* index of the closing "completada" row (both modes have 7 steps) */
   var run = 0, st = null, auto = true, waiter = null, playing = false, holdTimer = 0, holdMs = 0;
 
   function alive(id) { return id === run; }
@@ -81,7 +87,7 @@ T5.ReadTour = function (A) {
   async function play(cl) {
     var id = ++run, S = A.scene, G = A.globe;
     playing = true; auto = auto !== false;
-    st = { cl: cl, key: KEY, step: -1, det: [], open: {}, plan: null, done: false, waiting: false, summary: '' };
+    st = { mode: 'read', cl: cl, key: KEY, step: -1, det: [], open: {}, plan: null, done: false, waiting: false, summary: '' };
     A.panel();
     /* only a stopped/restarted tour ends this run. An animation cut short by something else (a drag
        on the globe, another tween) just counts as done, so the tour can never stall half-way. */
@@ -164,7 +170,7 @@ T5.ReadTour = function (A) {
       setStep(4, '<b>' + nodeName(tn) + '</b> (réplica) lee ' + code("'" + KEY + "'") + ' de su propio almacenamiento.',
         'Cada réplica consultada hace esta misma lectura en su nodo.');
       if (wide && !ok(await widen(false))) return;
-      S.fx.focusOnly([tn]);
+      S.fx.focusOnly([tn]); S.fx.showPortals(false);
       A.setRack(rackId);
       if (!ok(await A.tweenDepth(2))) return;
       if (!ok(await A.tween(1000, function (t) { S.poseNode(tn, t); }))) return;
@@ -185,7 +191,7 @@ T5.ReadTour = function (A) {
       if (!ok(await A.tween(900, function (t) { S.poseNode(tn, 1 - t); }))) return;
       S.fx.clearRead(tn);
       if (!ok(await A.tweenDepth(1))) return;
-      S.fx.focusOnly(null);
+      S.fx.focusOnly(null); S.fx.showPortals(true);
     }
 
     /* 6 · replies come back; remote ones take longer */
@@ -227,6 +233,171 @@ T5.ReadTour = function (A) {
     A.finished();
   }
 
+  function writeAsk(p, dc) {
+    var N = p.total, L = T5.rf(dc.id);
+    var head = 'Una escritura se envía a <b>todas</b> las réplicas de ' + code("'" + KEY + "'") + ': las <b>' + N + '</b>' +
+      (p.dcs.length > 1 ? ', en ' + p.dcs.length + ' datacenters' : '') + '. ';
+    return head + {
+      ONE: '<b>ONE</b>: el coordinador confirma al cliente con el <b>primer</b> ACK.',
+      LOCAL_QUORUM: '<b>LOCAL_QUORUM</b>: confirma con la mayoría de las réplicas de ' + dc.id + ': ⌊' + L + '/2⌋+1 = <b>' + p.need + '</b> ACK. Las de otros datacenters también reciben la escritura, pero no las espera.',
+      QUORUM: '<b>QUORUM</b>: confirma con la mayoría de todas: ⌊' + N + '/2⌋+1 = <b>' + p.need + '</b> ACK.',
+      ALL: '<b>ALL</b>: espera los <b>' + N + '</b> ACK. Si una réplica no responde, la escritura falla.'
+    }[p.cl] + '<span class="ts-kv"><b>' + N + '</b> réplicas reciben la escritura · el coordinador espera <b>' + p.need + '</b> ACK</span>';
+  }
+
+  async function playWrite(cl) {
+    var id = ++run, S = A.scene, G = A.globe;
+    playing = true; auto = auto !== false;
+    st = { mode: 'write', cl: cl, key: KEY, step: -1, det: [], open: {}, plan: null, done: false, waiting: false, summary: '' };
+    A.panel();
+    function ok() { return alive(id); }
+    function later(ms, f) { return sleep(ms).then(function () { return alive(id) ? f() : false; }); }
+
+    if (A.depth() > 0.001) { await A.tweenDepth(0); if (!ok()) return; }
+    S.fx.clear(); G.fxClear();
+
+    var pc = pickClient(), c = pc.c, dc = pc.dc;
+    var nodes = dc.racks.reduce(function (s, r) { return s.concat(r.nodes.map(function (n) { return n.id; })); }, []);
+    var coord = nodes[Math.floor(Math.random() * nodes.length)];
+    var p = T5.writePlan(cl, KEY, dc.id, coord), localReps = p.reps[dc.id], coordIsRep = localReps.indexOf(coord) >= 0;
+    st.plan = p; st.dc = dc.id;
+    var remote = {};
+    p.remote.forEach(function (a) { (remote[a.dc] = remote[a.dc] || []).push(a.node); });
+    var rIds = Object.keys(remote), wide = rIds.length > 0;
+    function widen(to) { return A.tween(800, function (t) { S.poseWide(to ? t : 1 - t); }); }
+
+    /* 1 · the client */
+    G.setHold(true); G.state.spin = false;
+    setStep(0, 'Un cliente escribe un evento nuevo en la partición ' + code("'" + KEY + "'") + ' con <b>' + cl + '</b>. Se conecta al datacenter más cercano que guarda réplicas: <b>' + dc.id + ' · ' + dc.city + '</b>.' +
+      '<pre class="code"><span class="k">CONSISTENCY</span> ' + cl + ';\n<span class="k">INSERT INTO</span> events_by_user\n (user_id, event_time, event_id, event_type)\n<span class="k">VALUES</span> (<span class="s">\'' + KEY + '\'</span>, now(), uuid(), <span class="s">\'pago\'</span>);</pre>');
+    var mid = midpoint(c, [dc.lon, dc.lat]);
+    await G.rotateTo(mid[0], mid[1], 1100); if (!ok()) return;
+    G.fx({ client: c, label: 'cliente' });
+    await hold(1500); if (!ok()) return;
+    G.fx({ line: [c[0], c[1], dc.lon, dc.lat], head: 0, tail: 0, dot: 0 });
+    await A.tween(1500, function (t) { G.fx({ head: t, dot: t }); }); if (!ok()) return;
+    G.fx({ dot: -1 }); A.ping(dc.id);
+    await hold(900); if (!ok()) return;
+
+    /* 2 · into the datacenter */
+    setStep(1, 'Entramos en ' + dc.id + '. ' + localReps.length + ' de sus ' + nodes.length + ' nodos guardan una copia de ' + code("'" + KEY + "'") + ' (marcados como réplica).');
+    A.setFocusDC(dc.id);
+    A.showReplicas(KEY);
+    await A.tweenDepth(1); if (!ok()) return;
+    G.fx({ line: null, label: '' });
+    S.fx.touring(true);
+
+    /* 3 · the coordinator */
+    await S.fx.packet({ x: -36, y: S.nodeY(coord) }, coord, 900); if (!ok()) return;
+    S.fx.coord(coord);
+    setStep(2, 'El nodo que recibe la petición es el <b>coordinador</b> de esta escritura. ' +
+      (coordIsRep ? '<b>' + nodeName(coord) + '</b> además es réplica de ' + code("'" + KEY + "'") + ': también la escribe.'
+                  : '<b>' + nodeName(coord) + '</b> no es réplica de ' + code("'" + KEY + "'") + ': solo la reenvía y espera las confirmaciones.'),
+      'Sabe qué nodos son réplicas gracias al anillo de tokens (próxima capa).');
+    await hold(2600); if (!ok()) return;
+
+    /* 4 · to EVERY replica: this DC first, then the other DCs (the camera pulls back to show them) */
+    setStep(3, writeAsk(p, dc), 'El nivel no decide cuántas copias se escriben (eso es el RF): decide cuántos ACK espera el coordinador antes de responder (T5.5.3).');
+    S.fx.asked(p.local.map(function (a) { return a.node; }));
+    S.fx.count('0/' + p.need + ' ACK');
+    await Promise.all(p.local.map(function (a, i) {
+      return later(i * 120, function () { return a.node === coord ? S.fx.pulse(coord) : S.fx.packet(coord, a.node, 850); });
+    })); if (!ok()) return;
+    if (wide) {
+      var names = rIds.map(function (k) { return '<b>' + k + ' · ' + T5.dc(k).city + '</b>'; }).join(' y ');
+      say('La escritura <b>sale del datacenter</b> hacia ' + names + ': ' + p.remote.length + ' réplicas más.' +
+        (cl === 'LOCAL_QUORUM' ? ' LOCAL_QUORUM no las esperará, pero la escritura les llega igual.' : ''));
+      S.fx.portals(rIds.map(function (k) { return { dc: k, city: T5.dc(k).city, n: remote[k].length, reps: p.reps[k], asked: remote[k] }; }));
+      await widen(true); if (!ok()) return;
+      await Promise.all(rIds.map(function (k, i) {
+        return later(i * 260, function () { return S.fx.toRemote(coord, k, 1500); })
+          .then(function (r) { if (alive(id)) S.fx.portalHit(k, true); return r; });
+      })); if (!ok()) return;
+    }
+    await hold(2400); if (!ok()) return;
+
+    /* 5 · the write inside one replica (the others do the same in theirs) */
+    var target = (p.local.filter(function (a) { return a.node !== coord; })[0] || p.local[0]);
+    if (target) {
+      var tn = target.node, rackId = T5.nodeById(tn).rack;
+      setStep(4, '<b>' + nodeName(tn) + '</b> (réplica) recibe la escritura.', 'Cada réplica hace lo mismo en su propio nodo.');
+      if (wide) { await widen(false); if (!ok()) return; }
+      S.fx.focusOnly([tn]); S.fx.showPortals(false);
+      A.setRack(rackId);
+      await A.tweenDepth(2); if (!ok()) return;
+      await A.tween(1000, function (t) { S.poseNode(tn, t); }); if (!ok()) return;
+      await S.fx.write(tn, 'in', { row: KEY }); if (!ok()) return;
+      await S.fx.write(tn, 'log', { row: KEY }); if (!ok()) return;
+      say('1 · Añade la mutación al final del <b>commit log</b> (disco): escritura secuencial, sin buscar dónde estaba la fila.',
+        'Si el nodo se reinicia, el commit log permite recuperar lo que aún no se ha volcado a SSTables.');
+      await hold(2400); if (!ok()) return;
+      await S.fx.write(tn, 'mem', { row: KEY }); if (!ok()) return;
+      say('2 · La incorpora a la <b>memtable</b> (RAM), donde se acumulan las escrituras recientes.');
+      await hold(2200); if (!ok()) return;
+      await S.fx.write(tn, 'ack', { row: KEY }); if (!ok()) return;
+      say('Con eso la réplica ya confirma (<b>ACK</b>): no ha modificado ninguna SSTable. Por eso Cassandra escribe rápido.');
+      await hold(2200); if (!ok()) return;
+      await S.fx.write(tn, 'flush', { row: KEY }); if (!ok()) return;
+      say('<b>Más tarde</b>, cuando la memtable alcanza cierto tamaño o tiempo, un <b>flush</b> la escribe como una SSTable <b>nueva</b> e inmutable.',
+        'No se edita ninguna SSTable antigua: las versiones conviven hasta la compactación.');
+      await hold(2800); if (!ok()) return;
+      await A.tween(900, function (t) { S.poseNode(tn, 1 - t); }); if (!ok()) return;
+      S.fx.clearRead(tn);
+      await A.tweenDepth(1); if (!ok()) return;
+      S.fx.focusOnly(null); S.fx.showPortals(true);
+    }
+
+    /* 6 · ACKs: the coordinator answers as soon as it has `need`; the rest keep arriving */
+    setStep(5, 'Cada réplica confirma (ACK) al coordinador.' + (wide ? ' Las de otros datacenters tardan más.' : ''));
+    if (wide) { await widen(true); if (!ok()) return; }
+    var got = 0, enough, enoughP = new Promise(function (r) { enough = r; });
+    function arrived() {
+      got++;
+      S.fx.count(got < p.need ? got + '/' + p.need + ' ACK' : '✓ ' + p.need + ' ACK · confirma' + (p.need < p.total ? ' · ' + got + '/' + p.total : ''));
+      if (got === p.need) enough(true);
+    }
+    var backs = p.local.map(function (a, i) {
+      return later(i * 160, function () { return a.node === coord ? S.fx.pulse(coord) : S.fx.packet(a.node, coord, 800, 'reply'); })
+        .then(function (r) { if (alive(id)) arrived(); return r; });
+    });
+    rIds.forEach(function (k, di) {
+      remote[k].forEach(function (n, j) {
+        backs.push(later(1100 + di * 900 + j * 260, function () { return S.fx.fromRemote(k, coord, 1400); })
+          .then(function (r) { if (alive(id)) arrived(); return r; }));
+      });
+    });
+    var allBack = Promise.all(backs);
+    await Promise.race([enoughP, allBack]); if (!ok()) return;
+    var rest = p.total - p.need;
+    say('Con <b>' + p.need + '</b> ACK se cumple ' + cl + ': el coordinador ya responde al cliente.' +
+      (rest ? ' Las otras ' + rest + ' réplicas siguen escribiendo y confirman después: la escritura llega a todas igualmente.' : ' ALL ha esperado a todas.'),
+      'Si una réplica no estuviera disponible, otro nodo puede guardar una pista (<i>hinted handoff</i>) y entregársela cuando vuelva (T5.5.9).');
+    var exit = S.fx.packet(coord, { x: -36, y: S.nodeY(coord) }, 800, 'reply');
+    await hold(2600); if (!ok()) return;
+    await Promise.all([allBack, exit]); if (!ok()) return;
+
+    /* 7 · back to the client */
+    setStep(6, 'El cliente recibe la confirmación: escritura correcta con <b>' + cl + '</b>.');
+    if (wide) { await widen(false); if (!ok()) return; }
+    S.fx.clear(); A.showReplicas(null);
+    await A.tweenDepth(0); if (!ok()) return;
+    G.setHold(true); G.state.spin = false;
+    G.fx({ client: c, label: '', line: [dc.lon, dc.lat, c[0], c[1]], head: 0, tail: 0, dot: 0 });
+    await A.tween(1400, function (t) { G.fx({ head: t, dot: t }); }); if (!ok()) return;
+    G.fx({ dot: -1, label: '✓ escrito · ' + cl, strong: true });
+
+    /* summary */
+    playing = false; st.done = true;
+    st.summary = 'llegó a ' + p.total + ' réplicas · esperó ' + p.need + ' ACK';
+    st.det[FIN] = [{ t: '<b>' + cl + '</b>: la escritura se envió a las <b>' + p.total + '</b> réplicas de ' + code("'" + KEY + "'") +
+      (p.dcs.length > 1 ? ' (' + p.dcs.length + ' datacenters)' : '') + ' y el coordinador confirmó tras <b>' + p.need + '</b> ACK.',
+      n: 'Menos ACK = respuesta más rápida y más tolerante a fallos, pero menos garantía de que una lectura posterior vea esta escritura (W + R > N, T5.5.6). Prueba otro nivel arriba.' }];
+    if (st.open[st.step]) { delete st.open[st.step]; st.open[FIN] = true; }
+    st.step = FIN;
+    A.panel();
+    A.finished();
+  }
+
   /* ---- panel: CL selector, then the chain of steps (each one expandable), then the controls ---- */
   var CARET = '<svg class="ts-c" viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg>';
   function row(i, title, sub) {
@@ -245,21 +416,23 @@ T5.ReadTour = function (A) {
     var seg = '<div class="seg" role="group" aria-label="Nivel de consistencia">' + T5.CLS.map(function (k) {
       return '<button type="button" data-act="cl:' + k + '"' + (k === cl ? ' class="on" aria-pressed="true"' : ' aria-pressed="false"') + '>' + k.replace('LOCAL_', 'LOCAL_<wbr>') + '</button>';
     }).join('') + '</div>';
-    var steps = '<ol class="tsteps">' + STEPS.map(function (s, i) { return row(i, s); }).join('') +
-      (st.done ? row(FIN, 'Lectura completada', st.summary) : '') + '</ol>';
+    var W = st.mode === 'write';
+    var steps = '<ol class="tsteps">' + (W ? STEPS_W : STEPS_R).map(function (s, i) { return row(i, s); }).join('') +
+      (st.done ? row(FIN, W ? 'Escritura confirmada' : 'Lectura completada', st.summary) : '') + '</ol>';
     var ctl = st.done ? '<div class="tour-ctl"><button type="button" class="pri" data-act="cl:' + cl + '">↻ Repetir</button><button type="button" data-act="stop">Salir</button></div>'
       : '<div class="tour-ctl"><button type="button" class="pri' + (st.waiting && !auto ? ' pulse' : '') + '" data-act="next">Siguiente ›</button>' +
         '<button type="button" data-act="auto" aria-pressed="' + auto + '">' + (auto ? '⏸ Pausa' : '▶ Automático') + '</button>' +
         '<button type="button" data-act="stop">Salir</button></div>';
     return {
-      eyebrow: 'Seguir una lectura · ' + code("'" + KEY + "'"),
+      eyebrow: (W ? 'Seguir una escritura · ' : 'Seguir una lectura · ') + code("'" + KEY + "'"),
       html: '<div class="tour">' + seg + steps + ctl + '</div>',
       step: st.step
     };
   }
 
   return {
-    start: function (cl) { return play(cl); },
+    start: function (cl, mode) { return mode === 'write' ? playWrite(cl) : play(cl); },
+    mode: function () { return st ? st.mode : 'read'; },
     stop: function () { run++; playing = false; clearTimeout(holdTimer); if (waiter) waiter(); waiter = null; st = null; },
     active: function () { return !!st; },
     playing: function () { return playing; },

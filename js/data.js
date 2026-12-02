@@ -113,6 +113,28 @@ T5.readPlan = function (cl, key, localDc, coordId) {
            dcs: asked.reduce(function (s, a) { if (s.indexOf(a.dc) < 0) s.push(a.dc); return s; }, []) };
 };
 
+/* A WRITE goes to every replica of the partition, in every DC (T5.5.3: "una escritura ordinaria se
+   envía a las réplicas correspondientes"); the CL only says how many ACKs the coordinator waits for
+   before answering the client. ACK order: the coordinator (if a replica), the rest of its DC, then
+   the other DCs by distance. `targets` = all replicas, in that order; the first `need` are the ones
+   the coordinator waits for. */
+T5.writePlan = function (cl, key, localDc, coordId) {
+  var reps = T5.replicas(key), need = T5.need(cl, localDc), here = T5.dc(localDc);
+  var order = [localDc].concat(T5.DCS.filter(function (d) { return d.id !== localDc; })
+    .sort(function (a, b) { return T5.gc(here.lat, here.lon, a.lat, a.lon) - T5.gc(here.lat, here.lon, b.lat, b.lon); })
+    .map(function (d) { return d.id; }));
+  var all = [];
+  order.forEach(function (id) {
+    var l = reps[id].slice();
+    if (id === localDc && l.indexOf(coordId) > 0) { l.splice(l.indexOf(coordId), 1); l.unshift(coordId); }
+    l.forEach(function (n) { all.push({ dc: id, node: n }); });
+  });
+  return { cl: cl, key: key, need: need, total: all.length, reps: reps, targets: all,
+           local: all.filter(function (a) { return a.dc === localDc; }),
+           remote: all.filter(function (a) { return a.dc !== localDc; }),
+           dcs: all.reduce(function (s, a) { if (s.indexOf(a.dc) < 0) s.push(a.dc); return s; }, []) };
+};
+
 /* ---- small HTML pieces for the info panel. data-link = hover/click target in the scene. ---- */
 T5.html = {
   /* the keyspace, with each 'dcN': RF entry linked to its datacenter */
