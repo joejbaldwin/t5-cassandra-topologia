@@ -54,26 +54,110 @@ T5.gc = function (lat1, lon1, lat2, lon2) {
   return Math.acos(T5.clamp(Math.sin(a) * Math.sin(b) + Math.cos(a) * Math.cos(b) * Math.cos(dl), -1, 1)) / D;
 };
 
-/* ---- replicas of a partition (ILLUSTRATIVE placement) ----
-   The real choice comes from the token ring (partition key → hash → token → range → node) plus
-   NetworkTopologyStrategy; that is a later layer. Here a small hash of the key picks RF nodes per DC,
-   one per rack, so different partitions land on different nodes. */
+/* ---- the token ring (T5.4.2–T5.4.4, T5.4.7) ----
+   partition key → Murmur3Partitioner → token (64-bit signed: −2^63 … 2^63−1) → the range that holds it
+   → the node that owns that range → the replication strategy places the other copies.
+   T5.murmur3 is the real MurmurHash3 x64_128 (seed 0) Cassandra uses: the token is its first 64 bits
+   as a signed number, so token('u42') here is the value SELECT token(user_id) would show.
+   Each node owns VNODES ranges (vnodes, T5.4.3). A range ends at a vnode token; a key's token belongs
+   to the first vnode token clockwise (≥ the key's token, wrapping past 2^63−1 back to −2^63).
+   NetworkTopologyStrategy, per datacenter: from that point, walk clockwise over that DC's vnodes and take
+   nodes until the DC's RF is reached, skipping a node already chosen and a rack that already has a copy
+   (racks = failure domains, T5.4.8). The vnode tokens below are an illustrative layout. */
 T5.PARTS = ['u42', 'u7', 'u19', 'u3'];
-T5.hash = function (s) {
-  var h = 2166136261;
-  for (var i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); }
-  return h >>> 0;
-};
-T5.replicas = function (key) {
-  var h = T5.hash(key), out = {};
-  T5.DCS.forEach(function (dc, d) {
-    var rf = Math.min(T5.rf(dc.id), dc.racks.length), list = [];
-    for (var j = 0; j < rf; j++) {
-      var rack = dc.racks[(h + d * 2 + j) % dc.racks.length];
-      list.push(rack.nodes[((h >>> 4) + d + j) % rack.nodes.length].id);
+T5.VNODES = 4;
+(function () {
+  var M64 = (1n << 64n) - 1n;
+  function rotl(x, r) { return ((x << BigInt(r)) | (x >> BigInt(64 - r))) & M64; }
+  function fmix(k) {
+    k ^= k >> 33n; k = (k * 0xff51afd7ed558ccdn) & M64;
+    k ^= k >> 33n; k = (k * 0xc4ceb9fe1a85ec53n) & M64;
+    return k ^ (k >> 33n);
+  }
+  /* MurmurHash3 x64_128, seed 0 → [h1, h2] as unsigned 64-bit BigInts */
+  T5.murmur3 = function (bytes) {
+    var c1 = 0x87c37b91114253d5n, c2 = 0x4cf5ad432745937fn, h1 = 0n, h2 = 0n;
+    var len = bytes.length, nb = Math.floor(len / 16), i, k1, k2;
+    function block(o) { var v = 0n; for (var j = 7; j >= 0; j--) v = (v << 8n) | BigInt(bytes[o + j]); return v; }
+    for (i = 0; i < nb; i++) {
+      k1 = block(i * 16); k2 = block(i * 16 + 8);
+      k1 = (k1 * c1) & M64; k1 = rotl(k1, 31); k1 = (k1 * c2) & M64; h1 ^= k1;
+      h1 = rotl(h1, 27); h1 = (h1 + h2) & M64; h1 = (h1 * 5n + 0x52dce729n) & M64;
+      k2 = (k2 * c2) & M64; k2 = rotl(k2, 33); k2 = (k2 * c1) & M64; h2 ^= k2;
+      h2 = rotl(h2, 31); h2 = (h2 + h1) & M64; h2 = (h2 * 5n + 0x38495ab5n) & M64;
     }
-    out[dc.id] = list;
+    var o = nb * 16, rem = len & 15;
+    k1 = 0n; k2 = 0n;
+    for (i = rem - 1; i >= 8; i--) k2 ^= BigInt(bytes[o + i]) << BigInt((i - 8) * 8);
+    if (rem > 8) { k2 = (k2 * c2) & M64; k2 = rotl(k2, 33); k2 = (k2 * c1) & M64; h2 ^= k2; }
+    for (i = Math.min(rem, 8) - 1; i >= 0; i--) k1 ^= BigInt(bytes[o + i]) << BigInt(i * 8);
+    if (rem > 0) { k1 = (k1 * c1) & M64; k1 = rotl(k1, 31); k1 = (k1 * c2) & M64; h1 ^= k1; }
+    h1 ^= BigInt(len); h2 ^= BigInt(len);
+    h1 = (h1 + h2) & M64; h2 = (h2 + h1) & M64;
+    h1 = fmix(h1); h2 = fmix(h2);
+    h1 = (h1 + h2) & M64; h2 = (h2 + h1) & M64;
+    return [h1, h2];
+  };
+  var MIN = -(1n << 63n), MAX = (1n << 63n) - 1n, cache = {};
+  /* the token of a text partition key: { big: BigInt, f: position on the ring 0…1 from −2^63 clockwise } */
+  T5.token = function (key) {
+    if (cache[key]) return cache[key];
+    var h = T5.murmur3(new TextEncoder().encode(key))[0], t = BigInt.asIntN(64, h);
+    if (t === MIN) t = MAX; /* Cassandra never uses −2^63 as a key token */
+    return (cache[key] = { big: t, f: Number(t - MIN) / 18446744073709551616 });
+  };
+  T5.tokenStr = function (big) { /* −4 069 959 284 402 364 209 style, thin spaces */
+    var s = (big < 0n ? -big : big).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
+    return (big < 0n ? '−' : '') + s;
+  };
+  T5.fToToken = function (f) { return MIN + BigInt(Math.round(f * 1e9)) * 18446744073709551616n / 1000000000n; };
+
+  /* illustrative vnode layout: per DC, 6 nodes × VNODES tokens spread round the ring (seeded, so
+     it is the same on every visit), never two neighbouring vnodes of the same node */
+  function rng(seed) { return function () { seed |= 0; seed = seed + 0x6D2B79F5 | 0; var t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+  T5.RING = {};
+  T5.DCS.forEach(function (dc, d) {
+    var nodes = dc.racks.reduce(function (s, r) { return s.concat(r.nodes); }, []), n = nodes.length * T5.VNODES;
+    var R = rng(1234 + d * 977), seq = null;
+    for (var tries = 0; tries < 400 && !seq; tries++) {
+      var bag = []; nodes.forEach(function (x) { for (var v = 0; v < T5.VNODES; v++) bag.push(x); });
+      for (var i = bag.length - 1; i > 0; i--) { var j = Math.floor(R() * (i + 1)), t = bag[i]; bag[i] = bag[j]; bag[j] = t; }
+      var okSeq = bag.every(function (x, i) { return x !== bag[(i + 1) % bag.length]; });
+      if (okSeq) seq = bag;
+    }
+    var off = R() / n, count = {};
+    T5.RING[dc.id] = seq.map(function (node, i) {
+      count[node.id] = (count[node.id] || 0) + 1;
+      var f = (off + (i + 0.5 + (R() - 0.5) * 0.55) / n) % 1;
+      return { f: f, node: node.id, rack: node.rack, v: count[node.id], tok: T5.fToToken(f) };
+    }).sort(function (a, b) { return a.f - b.f; });
+    T5.RING[dc.id].forEach(function (x, i) { x.i = i; });
   });
+
+  /* the lookup for one partition: the token, and per DC the owning vnode and the walk that picks RF nodes.
+     steps[]: { i: vnode index, node, rack, act: 'pick' | 'node' (already chosen) | 'rack' (rack already used) } */
+  T5.ringWalk = function (key) {
+    var tk = T5.token(key), out = { key: key, token: tk, dcs: {} };
+    T5.DCS.forEach(function (dc) {
+      var ring = T5.RING[dc.id], rf = Math.min(T5.rf(dc.id), dc.racks.length);
+      var start = ring.findIndex(function (x) { return x.f >= tk.f; });
+      if (start < 0) start = 0; /* past the last token: wraps to the first */
+      var picks = [], racks = {}, steps = [];
+      for (var k = 0; k < ring.length && picks.length < rf; k++) {
+        var x = ring[(start + k) % ring.length];
+        var act = picks.indexOf(x.node) >= 0 ? 'node' : racks[x.rack] ? 'rack' : 'pick';
+        steps.push({ i: x.i, node: x.node, rack: x.rack, act: act });
+        if (act === 'pick') { picks.push(x.node); racks[x.rack] = true; }
+      }
+      out.dcs[dc.id] = { rf: rf, start: start, owner: ring[start], steps: steps, picks: picks };
+    });
+    return out;
+  };
+})();
+/* replicas of a partition, per DC, in the order the strategy picks them (first = the range's owner) */
+T5.replicas = function (key) {
+  var w = T5.ringWalk(key), out = {};
+  T5.DCS.forEach(function (dc) { out[dc.id] = w.dcs[dc.id].picks.slice(); });
   return out;
 };
 
@@ -283,7 +367,7 @@ T5.INFO = {
       points: ['<code>\'' + dc.id + '\': ' + rf + '</code> → ' + rf + ' nodo' + (rf > 1 ? 's' : '') + ' con una copia completa de la partición.',
                '<b>Un rack distinto</b> cada una: si cae un rack, quedan copias en los otros.',
                'Cualquier nodo puede atender la petición; solo estos guardan el dato.'],
-      note: 'Qué nodos exactamente lo decide el <b>anillo de tokens</b> (próxima capa). Aquí el reparto es ilustrativo.',
+      note: 'Qué nodos exactamente lo decide el <b>anillo de tokens</b>: ábrelo con <b>◎ Anillo</b> (barra superior).',
       hint: '↻ otra partición: cambian los nodos, no el número'
     };
   },

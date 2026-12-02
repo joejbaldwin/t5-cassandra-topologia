@@ -28,6 +28,7 @@
     onRepToggle: function () { if (!busy()) setRep(!repOn); },
     onRepNext: function () { if (!busy()) { partIx = (partIx + 1) % T5.PARTS.length; applyRep(); } }
   });
+  var ring = T5.RingView(); /* the token ring overlay (js/ring.js) */
   /* while a walkthrough is playing, navigation belongs to it; once it has finished, any navigation ends it */
   function busy() { if (!touring()) return false; if (tour.playing()) return true; endTour(true); return false; }
 
@@ -81,6 +82,7 @@
     var tourSheet = !wide && body.classList.contains('touring') && !info.classList.contains('collapsed');
     var foot = wide ? 56 : tourSheet ? Math.round(H * 0.4) + 24 : 112; /* keep the scene clear of the legend (and the "i" button on small screens) */
     view = { W: W, H: H, vx: 0, vy: 0, vw: W - panel, vh: H - foot };
+    ring.setInsets(panel, tourSheet ? foot : 0); /* a walkthrough's ring sits beside its card */
     scene.setView(view);
     globe.resize(W, H, view.vw / 2, tourSheet ? (H - foot) / 2 : H / 2);
     var g = globe.geom();
@@ -464,7 +466,7 @@
     var p = b.getAttribute('data-ks').split(':');
     T5.KS[p[0]] = T5.clamp(T5.rf(p[0]) + Number(p[1]), 0, T5.MAXRF);
     if (T5.totalRF() < 1) T5.KS[p[0]] = 1;
-    fillKS(); applyRep(); globe.redraw();
+    fillKS(); applyRep(); globe.redraw(); ring.refresh();
     var f = $('#ksPop [data-ks="' + b.getAttribute('data-ks') + '"]'); if (f && !f.disabled) f.focus();
   });
   $('#readPop').addEventListener('click', function (e) {
@@ -482,6 +484,7 @@
     tweenDepth: function (to) { return tweenDepth(to); },
     setFocusDC: function (id) { setFocusDC(id); },
     setRack: function (id) { focusRack = id; },
+    ring: ring,
     showReplicas: function (key) { scene.setReplicas(key ? { key: key, ids: T5.replicas(key)[focusDC] } : null); },
     ping: function (id) { var b = markerEls[id]; b.classList.remove('ping'); void b.offsetWidth; b.classList.add('ping'); },
     panel: tourPanel,
@@ -521,7 +524,7 @@
   }
   /* mode: 'read' | 'write' */
   function startTour(mode, cl) {
-    closePops();
+    closePops(); ring.close();
     if (touring()) tour.stop();
     cancel(); navId++; clearTimeout(snapTimer); wheelBase = null;
     globe.setHighlight(false); body.classList.remove('cluster'); markerHL(null); hoverInfo = null; activeHover = null;
@@ -534,7 +537,7 @@
   /* end the walkthrough; settleHere = record the level we are on (false when the history is moving us) */
   function endTour(settleHere) {
     if (!touring()) return;
-    tour.stop();
+    tour.stop(); ring.close();
     cancel();
     body.classList.remove('touring', 'tplay');
     if (tourCollapsed) info.classList.add('collapsed'); /* phones: give the sheet back the way it was */
@@ -556,7 +559,15 @@
     this.setAttribute('aria-expanded', String(!info.classList.contains('collapsed')));
     layout();
   });
+  /* ---------- the token ring, to explore on its own (a walkthrough opens it by itself) ---------- */
+  $('#ringBtn').addEventListener('click', function (e) {
+    e.stopPropagation();
+    if (touring() && tour.playing()) return;
+    closePops(); ring.open('explore');
+  });
   document.addEventListener('keydown', function (e) {
+    if (e.target.closest && e.target.closest('input, textarea') && e.key !== 'Escape') return;
+    if (ring.isOpen() && ring.mode() === 'explore') { if (e.key === 'Escape') ring.close(); return; }
     if (e.key === 'Escape' && openPop) { closePops(); return; }
     if (e.key === 'Escape' && touring()) { endTour(true); return; }
     if (touring() && tour.playing()) return;

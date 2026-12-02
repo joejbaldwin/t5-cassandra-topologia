@@ -23,7 +23,6 @@
   </span>
   <nav class="crumbs" id="crumbs" aria-label="Nivel"></nav>
   </div>
-  <span class="hint" id="hint" aria-live="polite"></span>
   <div class="tools">
     <div class="tb-group">
       <button class="tb-btn" id="repBtn" type="button" aria-pressed="false" title="Resaltar las réplicas de una partición en cada nivel">
@@ -48,6 +47,13 @@
       <div class="pop" id="readPop" role="menu" aria-label="Nivel de consistencia" hidden></div>
     </div>
   </div>
+  <div class="top-r">
+    <span class="hint" id="hint" aria-live="polite"></span>
+    <button class="tb-btn" id="ringBtn" type="button" title="Anillo de tokens: dónde vive cada partición">
+      <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="5.6"/><circle class="dot" cx="8" cy="2.4" r="1.7"/><circle class="dot" cx="13.6" cy="8" r="1.7"/><circle class="dot" cx="4" cy="12" r="1.7"/></svg>
+      <span class="tb-l">Anillo</span>
+    </button>
+  </div>
 </header>
 
 <main class="stage" id="stage">
@@ -71,6 +77,7 @@
 <script src="js/tween.js"></script>
 <script src="js/globe.js"></script>
 <script src="js/scene.js"></script>
+<script src="js/ring.js"></script>
 <script src="js/read.js"></script>
 <script src="js/app.js"></script>
 </body>
