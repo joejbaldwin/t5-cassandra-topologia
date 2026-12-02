@@ -6,14 +6,18 @@
        hash() → line() → walk([dcs]) → close().
    One token space, drawn as one ring per datacenter (outer dc1 → inner dc3) at the same angles: a DC's
    ring shows only that DC's vnodes, because NetworkTopologyStrategy picks each DC's replicas among its
-   own nodes. Colour = rack (blue / orange / aqua, validated for colour-blind separation); a rack's
-   second node is hatched; every range carries its node number. Data: T5.RING, T5.ringWalk (data.js). */
+   own nodes. Which rings show: toggles in explore mode; in a walkthrough, only the DCs it touches.
+   Colour = node number (6 hues, validated all-pairs for colour-blind separation; lightness varies on
+   purpose), and every range also carries its number. The key on the left lists the nodes; hovering a
+   node (key or ring) lights all its vnode ranges. A lookup lights only the ranges it lands on.
+   Data: T5.RING, T5.ringWalk (data.js). */
 window.T5 = window.T5 || {};
 
 T5.RingView = function () {
   var NS = 'http://www.w3.org/2000/svg';
-  var BAND = 40, MIDS = [312, 252, 192], CTR = 128;
-  var RACK = { rack1: '#338ced', rack2: '#e76624', rack3: '#00a888' };
+  var CTR = 128, BAND = 40, MIDS = [];
+  var GEO = { 1: [64, [300]], 2: [52, [306, 232]], 3: [40, [312, 252, 192]] }; /* band width, mid radii per ring count */
+  var ALL = T5.DCS.map(function (d) { return d.id; }), vis = ALL.slice(), instant = false;
   var gen = 0, mode = null, cur = null, hover = null, prog = null, keySel = T5.PARTS[0];
 
   /* ---------- DOM ---------- */
@@ -22,10 +26,10 @@ T5.RingView = function () {
   ov.innerHTML = '<div class="ring-box" role="dialog" aria-modal="true" aria-labelledby="ringT">' +
     '<div class="ring-head"><div><p class="ring-eb" id="ringEb"></p><h2 id="ringT"></h2></div>' +
     '<button type="button" class="ring-x" aria-label="Cerrar el anillo" title="Cerrar (Esc)">×</button></div>' +
-    '<div class="ring-main"><div class="ring-fig"><svg viewBox="-392 -392 784 784" role="img" aria-label="Anillo de tokens: un anillo por datacenter, con los rangos de cada nodo"></svg></div>' +
+    '<div class="ring-main"><div class="ring-key"></div><div class="ring-fig"><svg viewBox="-392 -392 784 784" role="img" aria-label="Anillo de tokens: un anillo por datacenter, con los rangos de cada nodo"></svg></div>' +
     '<div class="ring-side"><div class="rs-pick"></div><div class="rs-dyn" aria-live="polite"></div><div class="rs-reps"></div><div class="rs-leg"></div></div></div></div>';
   document.body.appendChild(ov);
-  var svg = ov.querySelector('svg'), side = ov.querySelector('.ring-side');
+  var svg = ov.querySelector('svg'), side = ov.querySelector('.ring-side'), keyEl = ov.querySelector('.ring-key');
   var pickEl = side.querySelector('.rs-pick'), dynEl = side.querySelector('.rs-dyn'), repsEl = side.querySelector('.rs-reps'), legEl = side.querySelector('.rs-leg');
 
   function el(tag, a, parent, text) {
@@ -50,13 +54,9 @@ T5.RingView = function () {
   /* ---------- the figure ---------- */
   var layer = {};
   function build() {
-    svg.textContent = '';
+    svg.textContent = ''; layer = {};
+    BAND = GEO[vis.length][0]; MIDS = GEO[vis.length][1];
     var defs = el('defs', {}, svg);
-    Object.keys(RACK).forEach(function (r) {
-      var p = el('pattern', { id: 'hat-' + r, patternUnits: 'userSpaceOnUse', width: 7, height: 7, patternTransform: 'rotate(45)' }, defs);
-      el('rect', { width: 7, height: 7, fill: RACK[r], 'fill-opacity': 0.32 }, p);
-      el('rect', { width: 3.6, height: 7, fill: RACK[r] }, p);
-    });
     /* the seam: −2^63 and 2^63−1 meet at the top; clockwise arrow */
     var seam = el('g', { class: 'rg-seam', 'data-k': 'seam' }, svg);
     el('line', { x1: 0, y1: -150, x2: 0, y2: -350 }, seam);
@@ -70,15 +70,15 @@ T5.RingView = function () {
     var tp = pt(374, 0.075);
     el('text', { x: tp[0], y: tp[1], transform: 'rotate(27 ' + tp + ')', 'text-anchor': 'middle' }, cw, 'sentido horario');
 
-    T5.DCS.forEach(function (dc, d) {
+    T5.DCS.filter(function (dc) { return vis.indexOf(dc.id) >= 0; }).forEach(function (dc, d) {
       var R = MIDS[d], ring = T5.RING[dc.id], g = el('g', { class: 'rg', 'data-dc': dc.id }, svg);
       el('circle', { class: 'rg-track', r: R, 'stroke-width': BAND + 6 }, g);
       ring.forEach(function (x, i) {
         var prev = ring[(i - 1 + ring.length) % ring.length], f0 = prev.f - (i === 0 ? 1 : 0), f1 = x.f, n = nodeOf(x.node);
-        el('path', { class: 'rg-arc ' + x.rack + (n.num % 2 ? '' : ' hat'), d: sector(R - BAND / 2, R + BAND / 2, f0, f1),
-                     'data-k': 'arc:' + dc.id + ':' + i, 'data-node': x.node }, g);
+        el('path', { class: 'rg-arc n' + n.num, d: sector(R - BAND / 2, R + BAND / 2, f0, f1),
+                     'data-k': 'arc:' + dc.id + ':' + i, 'data-node': x.node, 'data-a': i }, g);
         var c = pt(R, (f0 + f1) / 2);
-        el('text', { class: 'rg-num', x: c[0], y: +c[1] + 4.5, 'text-anchor': 'middle', 'data-node': x.node }, g, n.num);
+        el('text', { class: 'rg-num', x: c[0], y: +c[1] + 4.5, 'text-anchor': 'middle', 'data-node': x.node, 'data-a': i }, g, n.num);
       });
       ring.forEach(function (x, i) {
         var c = pt(R, x.f);
@@ -103,6 +103,7 @@ T5.RingView = function () {
   }
   function refreshLabels() {
     T5.DCS.forEach(function (dc) {
+      if (!layer[dc.id]) return;
       var rf = T5.rf(dc.id), g = layer[dc.id].g;
       g.classList.toggle('norf', !rf);
       g.querySelector('.rf').textContent = rf ? ' · RF ' + rf : ' · sin réplicas';
@@ -116,11 +117,36 @@ T5.RingView = function () {
   }
 
   /* ---------- side panel ---------- */
-  function legend() {
-    return '<p class="rs-h">Leyenda</p><div class="rs-lg">' + ['rack1', 'rack2', 'rack3'].map(function (r, i) {
-      return '<div><b>' + r + '</b><span><i class="sw ' + r + '"></i>Nodo ' + (2 * i + 1) + '</span><span><i class="sw ' + r + ' hat"></i>Nodo ' + (2 * i + 2) + '</span></div>';
-    }).join('') + '</div><p class="rs-f">● token de un vnode · cada tramo es un <b>rango</b>: pertenece al vnode de su final, en sentido horario · ' + T5.VNODES + ' vnodes por nodo (ilustrativo)</p>';
+  /* the key: DC toggles (explore mode) and every node of the rings on show */
+  function renderKey() {
+    var h = '';
+    if (mode === 'explore') h += '<p class="rs-h">Datacenters</p><div class="rk-dcs">' + T5.DCS.map(function (d) {
+      return '<button type="button" data-vis="' + d.id + '" aria-pressed="' + (vis.indexOf(d.id) >= 0) + '"><b>' + d.id + '</b><small>' + d.city + '</small></button>';
+    }).join('') + '</div>';
+    h += '<p class="rs-h">Nodos</p>' + vis.map(function (id) {
+      var dc = T5.dc(id), nodes = dc.racks.reduce(function (s, r) { return s.concat(r.nodes); }, []);
+      return '<div class="rk-dc"><p>' + id + ' · ' + dc.city + (T5.rf(id) ? '' : ' · RF 0') + '</p>' + nodes.map(function (n) {
+        return '<button type="button" class="rk" data-n="' + n.id + '"><i class="sw n' + n.num + '"></i>' + n.name + '<small>' + n.rack + '</small></button>';
+      }).join('') + '</div>';
+    }).join('') +
+      '<p class="rs-f">● token de un vnode · cada tramo es un <b>rango</b>: pertenece al vnode de su final, en sentido horario · ' + T5.VNODES + ' vnodes por nodo (ilustrativo)</p>';
+    keyEl.innerHTML = h;
   }
+  function keyHover(e) {
+    var b = e.target.closest('[data-n]'); if (!b) return;
+    var id = b.getAttribute('data-n');
+    hover = { t: 'node', a: [id] }; lightNode(id.split('-')[0], id); renderSide();
+  }
+  keyEl.addEventListener('pointerover', keyHover);
+  keyEl.addEventListener('focusin', keyHover);
+  keyEl.addEventListener('pointerleave', function () { hover = null; lightNode(null); renderSide(); });
+  keyEl.addEventListener('click', function (e) {
+    var b = e.target.closest('[data-vis]'); if (!b) return;
+    var id = b.getAttribute('data-vis'), on = vis.indexOf(id) >= 0;
+    if (on && vis.length === 1) return; /* keep at least one ring */
+    setVis(on ? vis.filter(function (v) { return v !== id; }) : vis.concat(id));
+    var f = keyEl.querySelector('[data-vis="' + id + '"]'); if (f) f.focus();
+  });
   var THEORY = {
     def: function () {
       return '<p class="rs-h">Anillo de tokens</p><ul class="rs-ul">' +
@@ -137,6 +163,13 @@ T5.RingView = function () {
         '<li>Un token que cae en este tramo pertenece a <b>' + n.name + '</b>: el rango termina en uno de sus vnodes (el primero en sentido horario).</li>' +
         '<li>' + n.name + ' posee <b>' + T5.VNODES + ' rangos</b> como este (resaltados): eso son los vnodes.</li>' +
         (i === 0 ? '<li>Este rango cruza la costura: empieza al final del anillo y sigue en −2⁶³.</li>' : '') + '</ul>';
+    },
+    node: function (id) {
+      var n = nodeOf(id), dcId = id.split('-')[0], ring = T5.RING[dcId];
+      return '<p class="rs-h">Nodo · ' + dcId + '</p><p class="rs-t"><i class="sw n' + n.num + '"></i><b>' + n.name + '</b> · ' + n.rack + ' · ' + code(n.ip) + '</p>' +
+        '<p class="rs-sub">' + T5.VNODES + ' vnodes = ' + T5.VNODES + ' tokens. Cada uno cierra un rango (resaltados en el anillo):</p><ol class="rs-vn">' +
+        ring.filter(function (x) { return x.node === id; }).map(function (x) { return '<li>' + code(T5.tokenStr(x.tok)) + '</li>'; }).join('') + '</ol>' +
+        '<ul class="rs-ul"><li>Varios rangos, un solo nodo físico: nodo y token no son lo mismo.</li><li>Repartidos por el anillo, reparten mejor la carga al añadir o retirar nodos.</li></ul>';
     },
     dot: function (dcId, i) {
       var x = T5.RING[dcId][i], n = nodeOf(x.node);
@@ -184,12 +217,12 @@ T5.RingView = function () {
   }
   function repsHTML() {
     if (!cur || prog.step < 2) return '';
-    return '<p class="rs-h">Réplicas de ' + code(esc(q(cur.key))) + '</p>' + T5.DCS.map(function (dc) {
+    return '<p class="rs-h">Réplicas de ' + code(esc(q(cur.key))) + '</p>' + vis.map(T5.dc).map(function (dc) {
       var w = cur.dcs[dc.id], log = prog.log[dc.id] || [];
       if (!w.rf) return '<div class="rs-dc none"><b>' + dc.id + '</b><span>RF 0 · sin copias</span></div>';
       return '<div class="rs-dc"><b>' + dc.id + '</b><span>' + (log.length ? log.map(function (e) {
         var n = nodeOf(e.node);
-        if (e.act === 'pick') return '<em class="pk"><i class="sw ' + n.rack + (n.num % 2 ? '' : ' hat') + '"></i>' + e.ord + ' · ' + n.name + '</em>';
+        if (e.act === 'pick') return '<em class="pk"><i class="sw n' + n.num + '"></i>' + e.ord + ' · ' + n.name + '</em>';
         return '<em class="sk" title="' + n.name + (e.act === 'rack' ? ': su ' + n.rack + ' ya tiene copia' : ': ya elegido') + '">✕ ' + n.num + '</em>';
       }).join('') : '<em class="wait">RF ' + w.rf + ' · por buscar</em>') + '</span></div>';
     }).join('') + '<p class="rs-f">En orden de recorrido. <b>✕ n</b> = nodo que se salta: ya elegido, o su rack ya tiene copia.</p>';
@@ -224,7 +257,9 @@ T5.RingView = function () {
 
   /* ---------- hover ---------- */
   function lightNode(dcId, nodeId) {
+    keyEl.querySelectorAll('[data-n]').forEach(function (b) { b.classList.toggle('hl', !!nodeId && b.getAttribute('data-n') === nodeId); });
     T5.DCS.forEach(function (dc) {
+      if (!layer[dc.id]) return;
       var g = layer[dc.id].g, on = dc.id === dcId && nodeId;
       g.classList.toggle('focus', !!on);
       g.querySelectorAll('[data-node]').forEach(function (e) { e.classList.toggle('hl', !!on && e.getAttribute('data-node') === nodeId); });
@@ -243,7 +278,7 @@ T5.RingView = function () {
   function anim(g, ms, f) {
     return new Promise(function (res) {
       if (g !== gen) { res(false); return; }
-      if (T5.reduced || ms <= 0) { f(1); res(true); return; }
+      if (T5.reduced || instant || ms <= 0) { f(1); res(true); return; }
       var t0 = performance.now();
       (function fr(now) {
         if (g !== gen) { res(false); return; }
@@ -252,11 +287,12 @@ T5.RingView = function () {
       })(t0);
     });
   }
-  function wait(g, ms) { return new Promise(function (res) { setTimeout(function () { res(g === gen); }, T5.reduced ? 0 : ms); }); }
+  function wait(g, ms) { if (instant) return Promise.resolve(g === gen); return new Promise(function (res) { setTimeout(function () { res(g === gen); }, T5.reduced ? 0 : ms); }); }
 
   function reset() {
     gen++; cur = null; prog = null;
     T5.DCS.forEach(function (dc) {
+      if (!layer[dc.id]) return;
       layer[dc.id].fx.textContent = '';
       layer[dc.id].g.classList.remove('picked');
       layer[dc.id].g.querySelectorAll('.pick, .skip, .own').forEach(function (e) { e.classList.remove('pick', 'skip', 'own'); });
@@ -309,7 +345,7 @@ T5.RingView = function () {
   function walkOne(dcId, g) {
     var w = cur.dcs[dcId], ring = T5.RING[dcId], Ly = layer[dcId], R = Ly.R, f0 = cur.token.f, pos = f0;
     if (!w.rf) return Promise.resolve(true);
-    var trail = el('path', { class: 'walk', d: '' }, Ly.fx), probe = el('circle', { class: 'probe', r: 7, cx: pt(R, f0)[0], cy: pt(R, f0)[1] }, Ly.fx);
+    var trail = el('path', { class: 'walk', d: '', 'stroke-width': Math.round(BAND * 0.22) }, Ly.fx), probe = el('circle', { class: 'probe', r: 7, cx: pt(R, f0)[0], cy: pt(R, f0)[1] }, Ly.fx);
     var log = prog.log[dcId] = [], ord = 0;
     function dotOf(i) { return Ly.g.querySelector('[data-k="dot:' + dcId + ':' + i + '"]'); }
     return w.steps.reduce(function (pr, s, k) {
@@ -329,7 +365,7 @@ T5.RingView = function () {
           if (s.act === 'pick') {
             ord++;
             dot.classList.add('pick');
-            Ly.g.querySelectorAll('[data-node="' + s.node + '"]').forEach(function (e) { e.classList.add('pick'); });
+            Ly.g.querySelectorAll('[data-a="' + s.i + '"]').forEach(function (e) { e.classList.add('pick'); }); /* only the range it landed on */
             var b = el('g', { class: 'badge' }, Ly.fx);
             el('circle', { cx: c[0], cy: c[1], r: 9.5 }, b);
             el('text', { x: c[0], y: +c[1] + 4, 'text-anchor': 'middle' }, b, ord);
@@ -354,7 +390,7 @@ T5.RingView = function () {
     return Promise.all(ids.map(function (id, i) { return wait(g, i * 140).then(function (ok) { return ok && walkOne(id, g); }); }))
       .then(function (r) {
         var ok = r.every(Boolean) && g === gen;
-        if (ok && T5.DCS.every(function (dc) { return !cur.dcs[dc.id].rf || prog.log[dc.id]; })) { prog.step = 4; renderSide(); }
+        if (ok && vis.every(function (id) { return !cur.dcs[id].rf || prog.log[id]; })) { prog.step = 4; renderSide(); }
         return ok;
       });
   }
@@ -366,19 +402,33 @@ T5.RingView = function () {
       .then(function (ok) { return ok && wait(g, 700); })
       .then(function (ok) { return ok && line(); })
       .then(function (ok) { return ok && wait(g, 500); })
-      .then(function (ok) { return ok && walk(T5.DCS.filter(function (d) { return T5.rf(d.id); }).map(function (d) { return d.id; })); });
+      .then(function (ok) { return ok && walk(walkable()); });
+  }
+  function walkable() { return vis.filter(function (id) { return T5.rf(id) > 0; }); }
+  /* show other rings: rebuild, and if a partition was looked up, redraw its result straight away */
+  function setVis(list) {
+    vis = ALL.filter(function (id) { return list.indexOf(id) >= 0; });
+    var key = cur && cur.key;
+    hover = null; build(); renderKey();
+    if (!key) { reset(); return; }
+    instant = true; setKey(key);
+    hash().then(function (ok) { return ok && line(); }).then(function (ok) { return ok && walk(walkable()); })
+      .then(function () { instant = false; }, function () { instant = false; });
   }
 
   /* ---------- open / close ---------- */
   var lastFocus = null;
-  function open(m, key) {
+  /* dcs: the rings to show (a walkthrough passes the DCs it touches; explore shows all) */
+  function open(m, key, dcs) {
     mode = m;
+    var want = ALL.filter(function (id) { return (dcs || ALL).indexOf(id) >= 0; });
+    if (want.join() !== vis.join()) { vis = want; build(); }
     ov.classList.toggle('tour', m === 'tour');
     ov.querySelector('#ringEb').textContent = m === 'tour' ? 'El coordinador consulta el anillo' : 'Anillo de tokens · Murmur3Partitioner';
     ov.querySelector('#ringT').innerHTML = m === 'tour' ? '¿Qué nodos guardan ' + code(q(key)) + '?' : '¿En qué nodos vive una partición?';
     refreshLabels();
     hover = null; lightNode(null);
-    renderPick(); legEl.innerHTML = legend();
+    renderPick(); renderKey();
     if (key) setKey(key); else reset();
     if (ov.hidden) {
       lastFocus = document.activeElement;
@@ -403,6 +453,6 @@ T5.RingView = function () {
     hash: hash, line: line, walk: walk,
     /* the walkthrough lays the ring beside its card: right / bottom insets in px */
     setInsets: function (r, b) { ov.style.setProperty('--ov-r', r + 'px'); ov.style.setProperty('--ov-b', b + 'px'); },
-    refresh: function () { refreshLabels(); if (cur && mode === 'explore') reset(); renderSide(); }
+    refresh: function () { refreshLabels(); if (cur && mode === 'explore') reset(); if (mode) renderKey(); renderSide(); }
   };
 };

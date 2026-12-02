@@ -74,14 +74,19 @@ Same layout as the read tour, but it follows a write of `'u42'`:
 
 Both tours have a step 4, **Busca las réplicas en el anillo**: the token ring opens beside the
 card, and the coordinator finds the replicas (below). The scene only marks the replicas after that step.
+It shows only the rings of the DCs the operation touches: a read with ONE or LOCAL_QUORUM shows the
+local DC; QUORUM and ALL add the DCs they ask; a write always shows every DC with replicas.
 
 ### Anillo de tokens (top bar, right)
 A centred overlay that blurs the page. It answers "which nodes hold this partition?" (T5.4.2–T5.4.4, T5.4.7):
 - **One ring per datacenter**, all at the same angles. There is a single token space; each ring shows
   only one DC's vnodes, because `NetworkTopologyStrategy` picks each DC's replicas among its own nodes.
-- **Colour = rack** (blue / orange / aqua; the rack's second node is hatched). Every range shows its
+  The **Datacenters** toggles (left) choose which rings show; one ring on its own is drawn wider.
+- **Colour = node** (six hues; Nodo 1 has the same colour in every DC). Every range also shows its
   node number. Each dot is a vnode token, and a range belongs to the vnode at its clockwise end.
   4 vnodes per node (an illustrative layout).
+- **Node key** (left): hover a node, or any of its ranges, to light up all its vnode ranges and list
+  its 4 tokens.
 - **The seam** at the top is where 2⁶³−1 wraps round to −2⁶³.
 - **Hover** a range, a dot, the centre, the seam or a DC label to see its theory.
 - **Buscar** (`'u42'`, `'u7'`, ... or a typed key) plays the lookup as the four steps of T5.4.4:
@@ -90,6 +95,8 @@ A centred overlay that blurs the page. It answers "which nodes hold this partiti
   3. The walk goes clockwise to the owning vnode.
   4. It continues until it has RF nodes on distinct racks. A node already chosen, or one whose rack
      already has a copy, is skipped (✕).
+
+  The lookup lights only the ranges it lands on, not the node's other vnodes.
 
 The token is the **real Murmur3** value (MurmurHash3 x64_128, seed 0, first 64 bits; checked against
 the reference test vector). `token('u42')` = 2 128 039 481 040 906 518, the value `SELECT token(user_id)`

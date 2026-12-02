@@ -505,7 +505,7 @@ body.narrow.touring .info:not(.collapsed) { height: 40%; max-height: 40%; }
 .ring-x { flex: none; width: 36px; height: 36px; padding: 0; border-radius: 10px; border: 1px solid var(--line2); background: var(--panel2); color: var(--ink); font-size: 22px; line-height: 1; cursor: pointer; }
 .ring-x:hover { border-color: var(--ink3); }
 .ring-ov.tour .ring-x { display: none; }
-.ring-main { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 330px; }
+.ring-main { flex: 1; min-height: 0; display: grid; grid-template-columns: 196px minmax(0, 1fr) 320px; }
 .ring-fig { min-width: 0; min-height: 0; padding: 4px; }
 .ring-fig svg { display: block; width: 100%; height: 100%; overflow: visible; }
 .ring-side { overflow-y: auto; padding: 14px 18px 18px 4px; display: flex; flex-direction: column; gap: 16px; font-size: 13.5px; color: var(--ink2); }
@@ -513,8 +513,10 @@ body.narrow.touring .info:not(.collapsed) { height: 40%; max-height: 40%; }
 /* the figure */
 .rg-track { fill: none; stroke: rgba(255, 255, 255, .03); }
 .rg-arc { stroke: var(--panel); stroke-width: 2; opacity: .62; cursor: pointer; transition: opacity .15s, stroke .15s; }
-.rg-arc.rack1 { fill: #338ced; } .rg-arc.rack2 { fill: #e76624; } .rg-arc.rack3 { fill: #00a888; }
-.rg-arc.rack1.hat { fill: url(#hat-rack1); } .rg-arc.rack2.hat { fill: url(#hat-rack2); } .rg-arc.rack3.hat { fill: url(#hat-rack3); }
+/* one hue per node number (all-pairs CVD ΔE ≥ 9.6, normal ΔE ≥ 21 on the panel); numbers are always shown too */
+:root { --n1: #60a5fa; --n2: #ea580c; --n3: #fde047; --n4: #059669; --n5: #f9a8d4; --n6: #7c3aed; }
+.rg-arc.n1 { fill: var(--n1); } .rg-arc.n2 { fill: var(--n2); } .rg-arc.n3 { fill: var(--n3); }
+.rg-arc.n4 { fill: var(--n4); } .rg-arc.n5 { fill: var(--n5); } .rg-arc.n6 { fill: var(--n6); }
 .rg-num { fill: var(--ink); font: 700 12.5px var(--mono); paint-order: stroke; stroke: rgba(17, 19, 24, .9); stroke-width: 3.5px; pointer-events: none; transition: opacity .15s; }
 .rg-dot { fill: var(--ink); stroke: var(--panel); stroke-width: 2.5; cursor: pointer; transition: r .15s, fill .15s; }
 .rg-lbl { fill: var(--ink); font: 700 12px var(--mono); }
@@ -543,7 +545,7 @@ body.narrow.touring .info:not(.collapsed) { height: 40%; max-height: 40%; }
 .tk-tick line { stroke: #fff; stroke-width: 4; stroke-linecap: round; }
 .tk-tick line.halo { stroke: #111318; stroke-width: 9; }
 .tk-tag circle { fill: #fff; }
-.walk { fill: none; stroke: rgba(255, 255, 255, .6); stroke-width: 9; stroke-linecap: round; pointer-events: none; }
+.walk { fill: none; stroke: rgba(255, 255, 255, .6); stroke-linecap: round; pointer-events: none; }
 .probe { fill: #fff; filter: drop-shadow(0 0 6px rgba(255, 255, 255, .85)); pointer-events: none; }
 .rg-arc.own { opacity: 1; stroke: #fff; stroke-width: 2.5; }
 .rg.picked .rg-arc:not(.pick):not(.hl) { opacity: .14; }
@@ -588,13 +590,26 @@ body.narrow.touring .info:not(.collapsed) { height: 40%; max-height: 40%; }
 .rs-dc .wait { color: var(--ink3); }
 .rs-dc.none { opacity: .5; }
 .sw { display: inline-block; width: 12px; height: 12px; border-radius: 3px; vertical-align: -1px; margin-right: 5px; }
-.sw.rack1 { background: #338ced; } .sw.rack2 { background: #e76624; } .sw.rack3 { background: #00a888; }
-.sw.rack1.hat { background: repeating-linear-gradient(45deg, #338ced 0 2.6px, rgba(51, 140, 237, .32) 2.6px 5px); }
-.sw.rack2.hat { background: repeating-linear-gradient(45deg, #e76624 0 2.6px, rgba(231, 102, 36, .32) 2.6px 5px); }
-.sw.rack3.hat { background: repeating-linear-gradient(45deg, #00a888 0 2.6px, rgba(0, 168, 136, .32) 2.6px 5px); }
-.rs-lg { display: grid; gap: 4px; }
-.rs-lg div { display: grid; grid-template-columns: 52px 1fr 1fr; align-items: center; font-size: 12.5px; }
-.rs-lg b { font: 700 12px var(--mono); color: var(--ink2); }
+.sw.n1 { background: var(--n1); } .sw.n2 { background: var(--n2); } .sw.n3 { background: var(--n3); }
+.sw.n4 { background: var(--n4); } .sw.n5 { background: var(--n5); } .sw.n6 { background: var(--n6); }
+/* the key (left column) */
+.ring-key { overflow-y: auto; padding: 14px 4px 18px 20px; display: flex; flex-direction: column; gap: 6px; font-size: 13px; color: var(--ink2); }
+.rk-dcs { display: grid; gap: 5px; margin-bottom: 8px; }
+.rk-dcs button { display: flex; align-items: baseline; gap: 7px; padding: 6px 10px; border-radius: 9px; border: 1px solid var(--line2); background: none; color: var(--ink3); cursor: pointer; text-align: left; }
+.rk-dcs button b { font: 700 12.5px var(--mono); }
+.rk-dcs button small { font-size: 11.5px; }
+.rk-dcs button::before { content: ''; width: 12px; height: 12px; border-radius: 4px; border: 1.5px solid var(--ink3); align-self: center; flex: none; }
+.rk-dcs button[aria-pressed="true"] { background: var(--panel2); border-color: var(--ink3); color: var(--ink); }
+.rk-dcs button[aria-pressed="true"]::before { background: var(--ink); border-color: var(--ink); box-shadow: inset 0 0 0 2px var(--panel2); }
+.rk-dcs button:hover { border-color: var(--ink2); }
+.rk-dc { display: grid; gap: 1px; margin-bottom: 6px; }
+.rk-dc p { margin: 0 0 3px; font: 700 12px var(--mono); color: var(--ink); }
+.rk { display: flex; align-items: center; gap: 2px; padding: 3px 8px; border: 0; border-radius: 7px; background: none; color: var(--ink2); font-size: 13px; cursor: default; text-align: left; }
+.rk small { margin-left: auto; color: var(--ink3); font: 11px var(--mono); }
+.rk:hover, .rk.hl, .rk:focus-visible { background: var(--panel2); color: var(--ink); outline: none; }
+.rs-t .sw { vertical-align: -1px; }
+.rs-sub { margin: 4px 0 6px; font-size: 12.5px; }
+.rs-vn { margin: 0 0 10px; padding-left: 22px; display: grid; gap: 3px; font-size: 12px; }
 .rs-f { margin: 8px 0 0; font-size: 11.5px; color: var(--ink3); line-height: 1.45; }
 .rs-keys { display: flex; flex-wrap: wrap; gap: 6px; }
 .rs-keys button, .rs-keys input { height: 30px; padding: 0 10px; border-radius: 8px; border: 1px solid var(--line2); background: var(--panel2); color: var(--ink); font: 600 12.5px var(--mono); }
@@ -611,8 +626,14 @@ body.narrow.touring .info:not(.collapsed) { height: 40%; max-height: 40%; }
   .ring-box { height: 100%; overflow-y: auto; border-radius: 16px; }
   .ring-head { padding: 12px 14px 0; }
   .ring-head h2 { font-size: 16px; }
-  .ring-main { display: block; }
-  .ring-fig { height: min(calc(100vw - 24px), 60vh); }
+  .ring-main { display: flex; flex-direction: column; }
+  .ring-fig { flex: none; height: min(calc(100vw - 24px), 60vh); }
+  .ring-key { order: 1; overflow: visible; padding: 4px 16px; }
+  .ring-side { order: 2; }
+  .rk-dcs { grid-template-columns: repeat(3, 1fr); }
+  .rk-dc { grid-template-columns: repeat(3, 1fr); }
+  .rk-dc p { grid-column: 1 / -1; }
+  .rk small { display: none; }
   .ring-side { overflow: visible; padding: 6px 16px 16px; }
 }
 

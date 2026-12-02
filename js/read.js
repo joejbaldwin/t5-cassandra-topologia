@@ -72,26 +72,29 @@ T5.ReadTour = function (A) {
 
   /* step 4 of both tours: the coordinator finds the replicas on the token ring (T5.4.4: token → range →
      node → replication strategy). The ring overlay sits beside the card; the card narrates. */
-  async function ringStep(id, dc, coord, coordIsRep, W) {
+  async function ringStep(id, dc, coord, coordIsRep, W, dcs) {
     var R = A.ring, w = T5.ringWalk(KEY), own = w.dcs[dc.id], tk = T5.tokenStr(w.token.big);
+    var holders = T5.DCS.filter(function (d) { return T5.rf(d.id) > 0; }).length;
     function names(ids) { return ids.map(nodeName).join(', '); }
     setStep(3, 'Para saber qué nodos guardan ' + code("'" + KEY + "'") + ', el coordinador calcula su <b>token</b> y lo busca en el <b>anillo</b>.',
       'Los cuatro pasos de T5.4.4: token → rango → nodo responsable → estrategia de replicación.');
-    R.open('tour', KEY);
+    R.open('tour', KEY, dcs); /* only the rings of the DCs this operation touches */
     await sleep(450); if (!alive(id)) return false;
     await R.hash(); if (!alive(id)) return false;
     say('<b>Murmur3</b> convierte la partition key ' + code("'" + KEY + "'") + ' en el token ' + code(tk) + '. Todas las filas de ' + code("'" + KEY + "'") +
       ' dan ese mismo token: el anillo coloca <b>particiones</b>, no filas.');
     await hold(2600); if (!alive(id)) return false;
     await R.line(); if (!alive(id)) return false;
-    say('El token cae dentro de un <b>rango</b> en cada anillo (uno por datacenter). El rango pertenece al primer vnode en sentido horario: en ' + dc.id + ', <b>' + nodeName(own.owner.node) + '</b>.');
+    say('El token cae dentro de un <b>rango</b>' + (dcs.length > 1 ? ' en cada anillo (uno por datacenter que interviene)' : ' del anillo de ' + dc.id) +
+      '. El rango pertenece al primer vnode en sentido horario: en ' + dc.id + ', <b>' + nodeName(own.owner.node) + '</b>.',
+      dcs.length === 1 && holders > 1 ? 'Con ' + st.cl + ' solo necesita réplicas de ' + dc.id + ': por eso aquí se muestra solo su anillo.' : '');
     await hold(2400); if (!alive(id)) return false;
     await R.walk([dc.id]); if (!alive(id)) return false;
     var skips = own.steps.filter(function (s) { return s.act !== 'pick'; });
     say('<b>NetworkTopologyStrategy</b> sigue en sentido horario hasta reunir ' + own.rf + ' nodo' + (own.rf > 1 ? 's' : '') + ' de ' + dc.id + ' (su RF), en racks distintos: <b>' + names(own.picks) + '</b>.' +
       (skips.length ? ' Se salta ' + skips.map(function (s) { return nodeName(s.node) + (s.act === 'rack' ? ' (su rack ya tiene copia)' : ' (ya elegido)'); }).join(', ') + '.' : ''));
     await hold(2600); if (!alive(id)) return false;
-    var others = T5.DCS.filter(function (d) { return d.id !== dc.id && T5.rf(d.id) > 0; });
+    var others = T5.DCS.filter(function (d) { return d.id !== dc.id && dcs.indexOf(d.id) >= 0; });
     if (others.length) {
       await R.walk(others.map(function (d) { return d.id; })); if (!alive(id)) return false;
       say('En ' + others.map(function (d) { return d.id; }).join(' y ') + ' hace lo mismo, cada uno con sus propios nodos: ' +
@@ -174,7 +177,7 @@ T5.ReadTour = function (A) {
     if (!ok(await hold(2200))) return;
 
     /* 3b · the token ring */
-    await ringStep(id, dc, coord, coordIsRep, false); if (!ok()) return;
+    await ringStep(id, dc, coord, coordIsRep, false, p.dcs); if (!ok()) return;
 
     /* 4 · ask as many replicas as the level needs: first in this DC, then (if the level needs
            more) in other datacenters — the camera pulls back so the request is seen leaving */
@@ -330,7 +333,7 @@ T5.ReadTour = function (A) {
     await hold(2200); if (!ok()) return;
 
     /* 3b · the token ring */
-    await ringStep(id, dc, coord, coordIsRep, true); if (!ok()) return;
+    await ringStep(id, dc, coord, coordIsRep, true, p.dcs); if (!ok()) return;
 
     /* 4 · to EVERY replica: this DC first, then the other DCs (the camera pulls back to show them) */
     setStep(4, writeAsk(p, dc), 'El nivel no decide cuántas copias se escriben (eso es el RF): decide cuántos ACK espera el coordinador antes de responder (T5.5.3).');
